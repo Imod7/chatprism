@@ -1,0 +1,11 @@
+/target
+
+# Never track a real Claude export: any file named exactly `conversations.json`,
+# at the repo root or in any subfolder. The synthetic fixture is named
+# `test-conversations.json` so it stays tracked.
+conversations.json
+
+# --- macOS cruft ---
+# Ignore the per-folder .DS_Store that Finder writes; bare `.DS_Store` matches it
+# at the repo root and in any subfolder.
+.DS_Store

@@ -1,0 +1,110 @@
+[
+  {
+    "uuid": "conv-1",
+    "name": "Example conversation (synthetic)",
+    "summary": "A short synthetic conversation exercising the main content-block types.",
+    "created_at": "2025-01-01T00:00:00.000000Z",
+    "updated_at": "2025-01-01T01:00:00.000000Z",
+    "model": "synthetic-model",
+    "provider": "claude",
+    "chat_messages": [
+      {
+        "uuid": "conv-1.m-1",
+        "sender": "human",
+        "index": 0,
+        "text": "What is the capital of France?",
+        "content": [
+          { "type": "text", "text": "What is the capital of France?" }
+        ],
+        "created_at": "2025-01-01T00:00:00.000000Z",
+        "updated_at": "2025-01-01T00:00:00.000000Z"
+      },
+      {
+        "uuid": "conv-1.m-2",
+        "sender": "assistant",
+        "index": 1,
+        "parent_message_uuid": "conv-1.m-1",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "Synthetic reasoning placeholder.",
+            "summaries": [
+              { "summary": "Synthetic summary placeholder." }
+            ]
+          },
+          {
+            "type": "tool_use",
+            "name": "web_search",
+            "input": { "query": "capital of France" }
+          },
+          {
+            "type": "tool_result",
+            "name": "web_search",
+            "is_error": false,
+            "content": [
+              {
+                "type": "knowledge",
+                "title": "Example source",
+                "url": "https://example.com/capital-of-france"
+              }
+            ]
+          },
+          { "type": "token_budget", "remaining": null },
+          {
+            "type": "voice_note",
+            "title": "Voice note",
+            "text": "Synthetic voice-note transcript (placeholder)."
+          }
+        ],
+        "created_at": "2025-01-01T01:00:00.000000Z",
+        "updated_at": "2025-01-01T01:00:00.000000Z"
+      }
+    ]
+  },
+  {
+    "uuid": "conv-2",
+    "name": "Example conversation — with citation",
+    "summary": "A synthetic text answer carrying a web-search footnote.",
+    "created_at": "2025-01-02T00:00:00.000000Z",
+    "updated_at": "2025-01-02T00:00:00.000000Z",
+    "provider": "claude",
+    "chat_messages": [
+      {
+        "uuid": "conv-2.m-1",
+        "sender": "human",
+        "index": 0,
+        "text": "Add a source.",
+        "content": [
+          { "type": "text", "text": "Add a source." }
+        ],
+        "created_at": "2025-01-02T00:00:00.000000Z",
+        "updated_at": "2025-01-02T00:00:00.000000Z"
+      },
+      {
+        "uuid": "conv-2.m-2",
+        "sender": "assistant",
+        "index": 1,
+        "parent_message_uuid": "conv-2.m-1",
+        "content": [
+          {
+            "type": "text",
+            "text": "Here is an example answer. [citation:0]",
+            "citations": [
+              {
+                "uuid": "cite-1",
+                "start_index": 0,
+                "end_index": 19,
+                "details": {
+                  "type": "web_search_citation",
+                  "url": "https://example.com/example-source"
+                }
+              }
+            ]
+          }
+        ],
+        "created_at": "2025-01-02T00:00:31.000000Z",
+        "updated_at": "2025-01-02T00:00:31.000000Z"
+      }
+    ]
+  }
+]
