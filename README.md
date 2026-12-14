@@ -116,4 +116,4 @@ toolchain, not the model, is the arbiter of correctness.
 
 ## Demo
 
-[Watch quick demo](docs/gui-demo.mp4)
+![Demo](docs/gui-demo.gif "Full-screen GUI walkthrough")
