@@ -116,4 +116,4 @@ toolchain, not the model, is the arbiter of correctness.
 
 ## Demo
 
-<video controls width="800" src="docs/gui-demo.mp4"></video>
+[Watch quick demo](docs/gui-demo.mp4)
