@@ -4,13 +4,14 @@
 //! and on each frame it rebuilds the UI (egui is immediate-mode, so there are
 //! no retained widgets): a left sidebar of selectable conversation rows and a
 //! central panel that lists the selected conversation's messages — each a sender
-//! badge, a timestamp, and its content blocks: prose and code fences as text,
-//! tool calls and results as JSON, and any other type by its name and raw JSON.
+//! badge, a timestamp, and its content blocks: prose with code fences as text,
+//! citation footnotes, `thinking`/`tool_use`/`tool_result` as collapsible JSON, and any
+//! other type by its name and raw JSON.
 
 use eframe::egui;
 use eframe::{App, Frame};
 
-use crate::model::{ContentBlock, Conversation, Message};
+use crate::model::{Citation, CitationDetails, ContentBlock, Conversation, Message};
 
 /// The egui application state for chatprism.
 ///
@@ -86,8 +87,10 @@ impl ChatPrismApp {
                     // lay them out inside a vertical scroll area rather than all
                     // at once.
                     egui::ScrollArea::vertical().show(ui, |ui| {
-                        for message in &conversation.chat_messages {
-                            render_message(ui, message);
+                        for (message_index, message) in
+                            conversation.chat_messages.iter().enumerate()
+                        {
+                            render_message(ui, message_index, message);
                             ui.separator();
                         }
                     });
@@ -112,10 +115,10 @@ impl App for ChatPrismApp {
     }
 }
 
-/// Render one message: a sender badge, a compact timestamp, then each content block
-/// rendered as fully as possible (prose, JSON, a named raw stand-in), so the
-/// message's structure stays visible and nothing is dropped.
-fn render_message(ui: &mut egui::Ui, message: &Message) {
+/// Render one message: a sender badge, a timestamp, then each block rendered fully
+/// (collapsible tool/reasoning JSON, prose with citation footnotes, a named raw
+/// stand-in). `message_index` gives each block a stable id so its collapse state persists.
+fn render_message(ui: &mut egui::Ui, message_index: usize, message: &Message) {
     ui.horizontal(|ui| {
         ui.strong(egui::RichText::new(sender_label(message)));
         ui.separator();
@@ -126,33 +129,63 @@ fn render_message(ui: &mut egui::Ui, message: &Message) {
         );
     });
 
-    for block in &message.content {
-        render_block(ui, block);
+    for (block_index, block) in message.content.iter().enumerate() {
+        render_block(ui, (message_index, block_index), block);
     }
 
     ui.add_space(8.0);
 }
 
-/// Draw one content block: prose and code fences as text, tool calls and
-/// results as their JSON, and any unrecognised type by its own name plus raw
-/// JSON — so a block's structure is shown in full, not dropped or mislabelled.
-fn render_block(ui: &mut egui::Ui, block: &ContentBlock) {
+/// Draw one content block: prose as text with citation footnotes; collapsible
+/// JSON for `thinking`/`tool_use`/`tool_result` (each collapsed by default, with a
+/// stable id so its state survives redraws); any other type by its name + raw JSON.
+fn render_block(ui: &mut egui::Ui, key: (usize, usize), block: &ContentBlock) {
     match block {
         ContentBlock::Text(text) => {
             render_text_block(ui, &text.text);
+            render_citations(ui, &text.citations);
         }
+        // Collapsed by default; its per-block id keeps the state stable across redraws.
         ContentBlock::Thinking(block) => {
-            ui.label(egui::RichText::new("Thinking:").weak());
-            for summary in &block.summaries {
-                ui.label(egui::RichText::new(&summary.summary).weak());
-            }
-            // No summaries: fall back to raw reasoning so it isn't dropped.
-            if block.summaries.is_empty() {
-                ui.label(
-                    egui::RichText::new(block.thinking.as_deref().unwrap_or("(no reasoning)"))
-                        .weak(),
-                );
-            }
+            collapsible(ui, key, egui::RichText::new("Thinking"), |ui| {
+                if block.summaries.is_empty() {
+                    // No summaries: fall back to the raw reasoning so it isn't dropped.
+                    ui.label(
+                        egui::RichText::new(block.thinking.as_deref().unwrap_or("(no reasoning)"))
+                            .weak(),
+                    );
+                } else {
+                    for summary in &block.summaries {
+                        ui.label(egui::RichText::new(&summary.summary).weak());
+                    }
+                }
+            });
+        }
+        // A tool call: its name as the header, its JSON input in the body.
+        ContentBlock::ToolUse(tool) => collapsible(
+            ui,
+            key,
+            egui::RichText::new(format!("{}()", tool.name)),
+            |ui| {
+                ui.code(egui::RichText::new(dump_json(&tool.input, true)));
+            },
+        ),
+        // A tool result: an error flag in the header, the JSON payload in the body.
+        ContentBlock::ToolResult(result) => {
+            let is_error = result.is_error.unwrap_or(false);
+            let heading = if is_error {
+                "tool result (error)"
+            } else {
+                "tool result"
+            };
+            collapsible(ui, key, egui::RichText::new(heading), |ui| {
+                if is_error {
+                    ui.strong(egui::RichText::new("error").color(egui::Color32::RED));
+                }
+                for item in &result.content {
+                    ui.code(egui::RichText::new(dump_json(item, true)));
+                }
+            });
         }
         ContentBlock::VoiceNote(note) => {
             ui.label(egui::RichText::new("Voice note:").weak().small());
@@ -160,29 +193,6 @@ fn render_block(ui: &mut egui::Ui, block: &ContentBlock) {
                 ui.label(egui::RichText::new(title).strong());
             }
             ui.label(egui::RichText::new(&note.text).weak());
-        }
-        // A tool call: its name, then its JSON input in monospace.
-        ContentBlock::ToolUse(tool) => {
-            ui.label(egui::RichText::new(format!("{}()", tool.name)).weak());
-            ui.code(egui::RichText::new(dump_json(&tool.input, true)));
-        }
-        // A tool result: an error flag when set, then the JSON payload.
-        ContentBlock::ToolResult(result) => {
-            let is_error = result.is_error.unwrap_or(false);
-            let label = if is_error {
-                "tool result (error)"
-            } else {
-                "tool result"
-            };
-            let rich = egui::RichText::new(label).weak();
-            ui.label(if is_error {
-                rich.color(egui::Color32::RED)
-            } else {
-                rich
-            });
-            for item in &result.content {
-                ui.code(egui::RichText::new(dump_json(item, true)));
-            }
         }
         // An unrecognised type: its own `type` name plus the raw JSON, so it is
         // shown verbatim and never mislabelled "unknown".
@@ -219,6 +229,46 @@ fn dump_json(value: &serde_json::Value, indent: bool) -> String {
         serde_json::to_string_pretty(value).unwrap_or_default()
     } else {
         serde_json::to_string(value).unwrap_or_default()
+    }
+}
+
+/// Show `heading` over an optional, collapsed-by-default body. The per-block `key`
+/// is the header's id salt, so its open/closed state is independent yet stable
+/// across egui's redraws — a hand-rolled `bool` would reset on every frame.
+fn collapsible(
+    ui: &mut egui::Ui,
+    key: (usize, usize),
+    heading: egui::RichText,
+    body: impl FnOnce(&mut egui::Ui),
+) {
+    // Only the open/closed state matters; discard the (must-use) interaction result.
+    let _ = ui.push_id(key, |ui| {
+        egui::CollapsingHeader::new(heading).show(ui, |ui| body(ui));
+    });
+}
+
+/// Render a text block's citations as a numbered footnote list under it.
+fn render_citations(ui: &mut egui::Ui, citations: &[Citation]) {
+    if citations.is_empty() {
+        return;
+    }
+    ui.label(egui::RichText::new("Sources:").weak());
+    for (index, citation) in citations.iter().enumerate() {
+        ui.label(
+            egui::RichText::new(format!("{}. {}", index + 1, citation_label(citation))).weak(),
+        );
+    }
+}
+
+/// The source a citation points to: a web-search URL when one is recorded, otherwise
+/// the detail's raw JSON, so an unrecognised citation is shown, not dropped.
+fn citation_label(citation: &Citation) -> String {
+    match &citation.details {
+        Some(CitationDetails::WebSearchCitation { url }) => {
+            url.as_deref().unwrap_or("(no url recorded)").to_owned()
+        }
+        Some(CitationDetails::Raw(raw)) => dump_json(raw, true),
+        None => "(no details)".to_owned(),
     }
 }
 
@@ -379,6 +429,36 @@ mod tests {
         assert!(
             pretty.contains('\n'),
             "pretty output should span multiple lines"
+        );
+    }
+
+    #[test]
+    fn citation_label_shows_a_web_search_url() {
+        let citation = Citation {
+            details: Some(CitationDetails::WebSearchCitation {
+                url: Some("https://example.com/example-source".to_owned()),
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            citation_label(&citation),
+            "https://example.com/example-source"
+        );
+    }
+
+    #[test]
+    fn citation_label_keeps_an_unknown_detail_as_raw() {
+        let citation = Citation {
+            details: Some(CitationDetails::Raw(serde_json::json!({
+                "type": "unknown_citation",
+                "n": 7
+            }))),
+            ..Default::default()
+        };
+        let label = citation_label(&citation);
+        assert!(
+            label.contains("unknown_citation"),
+            "an unrecognised detail must fall back to its raw JSON, not be dropped"
         );
     }
 }
