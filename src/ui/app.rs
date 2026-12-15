@@ -3,14 +3,14 @@
 //! [`ChatPrismApp`] holds the loaded conversations and which one is selected,
 //! and on each frame it rebuilds the UI (egui is immediate-mode, so there are
 //! no retained widgets): a left sidebar of selectable conversation rows and a
-//! central panel that lists the selected conversation's messages — each a
-//! sender badge, a timestamp, and a per-block "not yet rendered"
-//! placeholder standing in for the block's body.
+//! central panel that lists the selected conversation's messages — each a sender
+//! badge, a timestamp, and its content blocks: prose (`text`, `thinking`,
+//! `voice_note`) rendered, the rest a "not yet rendered" stand-in.
 
 use eframe::egui;
 use eframe::{App, Frame};
 
-use crate::model::{Conversation, Message};
+use crate::model::{ContentBlock, Conversation, Message};
 
 /// The egui application state for chatprism.
 ///
@@ -68,10 +68,9 @@ impl ChatPrismApp {
             });
     }
 
-    /// The central panel of the list/detail view. It names the selected
-    /// conversation, then scrolls through its messages — each shown
-    /// as a sender badge, a timestamp, and a per-block "not yet rendered"
-    /// placeholder that stands in for the block's body.
+    /// The central panel of the list/detail view. It names the selected conversation,
+    /// then scrolls through its messages — each a sender badge, a timestamp, and its
+    /// content blocks: prose blocks rendered, the rest a "not yet rendered" stand-in.
     fn render_central(&self, ctx: &egui::Context) {
         egui::CentralPanel::default().show(ctx, |ui| match self.selected {
             Some(index) if index < self.conversations.len() => {
@@ -113,10 +112,9 @@ impl App for ChatPrismApp {
     }
 }
 
-/// Render one message: a header row with the sender badge and a
-/// compact timestamp, then — per content block — a "not yet rendered"
-/// placeholder that stands in for the block's body, keeping the message's
-/// structure visible.
+/// Render one message: a header row with the sender badge and a compact timestamp,
+/// then each content block — its prose rendered, the rest a "not yet rendered"
+/// stand-in — keeping the message's structure visible.
 fn render_message(ui: &mut egui::Ui, message: &Message) {
     ui.horizontal(|ui| {
         ui.strong(egui::RichText::new(sender_label(message)));
@@ -128,12 +126,52 @@ fn render_message(ui: &mut egui::Ui, message: &Message) {
         );
     });
 
-    ui.label(
-        egui::RichText::new(blocks_placeholder(message.content.len()))
-            .weak()
-            .small(),
-    );
+    for block in &message.content {
+        render_block(ui, block);
+    }
+
     ui.add_space(8.0);
+}
+
+/// Draw one content block: prose blocks (`text`, `thinking`, `voice_note`) as
+/// word-wrapped lines; the rest as a "not yet rendered" stand-in.
+fn render_block(ui: &mut egui::Ui, block: &ContentBlock) {
+    match block {
+        ContentBlock::Text(text) => {
+            ui.label(egui::RichText::new(&text.text));
+        }
+        ContentBlock::Thinking(block) => {
+            ui.label(egui::RichText::new("Thinking:").weak());
+            for summary in &block.summaries {
+                ui.label(egui::RichText::new(&summary.summary).weak());
+            }
+            // No summaries: fall back to raw reasoning so it isn't dropped.
+            if block.summaries.is_empty() {
+                ui.label(
+                    egui::RichText::new(block.thinking.as_deref().unwrap_or("(no reasoning)"))
+                        .weak(),
+                );
+            }
+        }
+        ContentBlock::VoiceNote(note) => {
+            ui.label(egui::RichText::new("Voice note:").weak().small());
+            if let Some(title) = &note.title {
+                ui.label(egui::RichText::new(title).strong());
+            }
+            ui.label(egui::RichText::new(&note.text).weak());
+        }
+        // tool_use / tool_result / unknown types: a stand-in until they are drawn.
+        ContentBlock::ToolUse(_) | ContentBlock::ToolResult(_) | ContentBlock::Raw(_) => {
+            ui.label(egui::RichText::new(block_placeholder(block)).weak().small());
+        }
+    }
+}
+
+/// Stand-in for a block the UI doesn't draw yet. A `Raw` block keeps its
+/// original `type` name so an unrecognised block never shows as a blank.
+fn block_placeholder(block: &ContentBlock) -> String {
+    let kind = block.raw_type().unwrap_or(block.kind());
+    format!("{kind} not yet rendered")
 }
 
 /// Text for a message's sender badge: `"You"` for an own ("human") message,
@@ -147,14 +185,6 @@ fn sender_label(message: &Message) -> &str {
     } else {
         message.sender.as_str()
     }
-}
-
-/// The "not yet rendered" placeholder: `n` content blocks become `n` slots
-/// shown until the blocks are rendered in their place. Singular
-/// and plural are not distinguished — `block(s)` always — so one string serves
-/// every count, keeping this a trivially testable `format!`.
-fn blocks_placeholder(block_count: usize) -> String {
-    format!("{block_count} content block(s) not yet rendered")
 }
 
 /// A label for a conversation row: its trimmed `name`, or `(untitled)` when the
@@ -188,7 +218,7 @@ fn format_date(rfc3339: &str) -> String {
 mod tests {
     use super::*;
 
-    use crate::model::Sender;
+    use crate::model::{ContentBlock, Sender};
 
     /// A conversation with a name + date and every other field defaulted — the
     /// minimal shape the sidebar and central panel read.
@@ -291,9 +321,21 @@ mod tests {
     }
 
     #[test]
-    fn blocks_placeholder_counts_every_content_block() {
-        assert_eq!(blocks_placeholder(0), "0 content block(s) not yet rendered");
-        assert_eq!(blocks_placeholder(1), "1 content block(s) not yet rendered");
-        assert_eq!(blocks_placeholder(5), "5 content block(s) not yet rendered");
+    fn block_placeholder_names_a_not_yet_block_by_its_kind() {
+        let tool_use = ContentBlock::from_value(serde_json::json!({ "type": "tool_use" }));
+        assert_eq!(block_placeholder(&tool_use), "tool_use not yet rendered");
+    }
+
+    #[test]
+    fn block_placeholder_keeps_an_unknown_block_type() {
+        // A real export type the model doesn't name yet reports its own name, not "unknown".
+        let raw = ContentBlock::from_value(serde_json::json!({ "type": "token_budget" }));
+        assert_eq!(block_placeholder(&raw), "token_budget not yet rendered");
+    }
+
+    #[test]
+    fn block_placeholder_reports_unknown_without_a_type() {
+        let raw = ContentBlock::from_value(serde_json::json!({ "some_field": 1 }));
+        assert_eq!(block_placeholder(&raw), "unknown not yet rendered");
     }
 }
