@@ -3,12 +3,14 @@
 //! [`ChatPrismApp`] holds the loaded conversations and which one is selected,
 //! and on each frame it rebuilds the UI (egui is immediate-mode, so there are
 //! no retained widgets): a left sidebar of selectable conversation rows and a
-//! central panel that, for now, just names the selected conversation.
+//! central panel that lists the selected conversation's messages — each a
+//! sender badge, a timestamp, and a per-block "not yet rendered"
+//! placeholder standing in for the block's body.
 
 use eframe::egui;
 use eframe::{App, Frame};
 
-use crate::model::Conversation;
+use crate::model::{Conversation, Message};
 
 /// The egui application state for chatprism.
 ///
@@ -32,8 +34,10 @@ impl ChatPrismApp {
         }
     }
 
-    /// A left sidebar: heading + a `selectable_label` row per conversation, each
-    /// showing its title and date. Clicking a row sets the selection.
+    /// A left sidebar: a fixed "Conversations" heading above a vertically
+    /// scrolling list — one `selectable_label` row per conversation, each showing
+    /// its title and date. The list scrolls beneath the heading so the export's
+    /// many conversations stay reachable; clicking a row selects it.
     fn render_sidebar(&mut self, ctx: &egui::Context) {
         egui::SidePanel::left("conversations")
             .default_width(320.0)
@@ -46,21 +50,28 @@ impl ChatPrismApp {
                     return;
                 }
 
-                for (index, conversation) in self.conversations.iter().enumerate() {
-                    let is_selected = self.selected == Some(index);
-                    let title = display_title(conversation);
-                    let date = format_date(&conversation.created_at);
-                    let row = format!("{title}  {date}");
+                // The export can hold thousands of conversations, so let the list
+                // scroll beneath the fixed heading rather than overflowing the
+                // sidebar.
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    for (index, conversation) in self.conversations.iter().enumerate() {
+                        let is_selected = self.selected == Some(index);
+                        let title = display_title(conversation);
+                        let date = format_date(&conversation.created_at);
+                        let row = format!("{title}  {date}");
 
-                    if ui.selectable_label(is_selected, row.as_str()).clicked() {
-                        self.selected = Some(index);
+                        if ui.selectable_label(is_selected, row.as_str()).clicked() {
+                            self.selected = Some(index);
+                        }
                     }
-                }
+                });
             });
     }
 
-    /// The central panel. For now it just names the selected conversation and
-    /// its message count.
+    /// The central panel of the list/detail view. It names the selected
+    /// conversation, then scrolls through its messages — each shown
+    /// as a sender badge, a timestamp, and a per-block "not yet rendered"
+    /// placeholder that stands in for the block's body.
     fn render_central(&self, ctx: &egui::Context) {
         egui::CentralPanel::default().show(ctx, |ui| match self.selected {
             Some(index) if index < self.conversations.len() => {
@@ -68,7 +79,20 @@ impl ChatPrismApp {
                 ui.heading(display_title(conversation));
                 ui.label(format!("{} message(s)", conversation.chat_messages.len()));
                 ui.separator();
-                ui.label("(message detail view arrives in next commit)");
+
+                if conversation.chat_messages.is_empty() {
+                    ui.label("(no messages)");
+                } else {
+                    // One panel, many messages: the export can hold thousands, so
+                    // lay them out inside a vertical scroll area rather than all
+                    // at once.
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        for message in &conversation.chat_messages {
+                            render_message(ui, message);
+                            ui.separator();
+                        }
+                    });
+                }
             }
             _ => {
                 ui.label("Select a conversation from the sidebar.");
@@ -87,6 +111,50 @@ impl App for ChatPrismApp {
         self.render_sidebar(ctx);
         self.render_central(ctx);
     }
+}
+
+/// Render one message: a header row with the sender badge and a
+/// compact timestamp, then — per content block — a "not yet rendered"
+/// placeholder that stands in for the block's body, keeping the message's
+/// structure visible.
+fn render_message(ui: &mut egui::Ui, message: &Message) {
+    ui.horizontal(|ui| {
+        ui.strong(egui::RichText::new(sender_label(message)));
+        ui.separator();
+        ui.label(
+            egui::RichText::new(format_date(&message.created_at))
+                .weak()
+                .small(),
+        );
+    });
+
+    ui.label(
+        egui::RichText::new(blocks_placeholder(message.content.len()))
+            .weak()
+            .small(),
+    );
+    ui.add_space(8.0);
+}
+
+/// Text for a message's sender badge: `"You"` for an own ("human") message,
+/// otherwise the sender's raw wire label (`"assistant"`, or an unknown label
+/// kept verbatim so nothing is silently mislabelled).
+///
+/// A pure function of `message`'s sender, so it is unit-tested directly.
+fn sender_label(message: &Message) -> &str {
+    if message.is_human() {
+        "You"
+    } else {
+        message.sender.as_str()
+    }
+}
+
+/// The "not yet rendered" placeholder: `n` content blocks become `n` slots
+/// shown until the blocks are rendered in their place. Singular
+/// and plural are not distinguished — `block(s)` always — so one string serves
+/// every count, keeping this a trivially testable `format!`.
+fn blocks_placeholder(block_count: usize) -> String {
+    format!("{block_count} content block(s) not yet rendered")
 }
 
 /// A label for a conversation row: its trimmed `name`, or `(untitled)` when the
@@ -119,6 +187,8 @@ fn format_date(rfc3339: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::model::Sender;
 
     /// A conversation with a name + date and every other field defaulted — the
     /// minimal shape the sidebar and central panel read.
@@ -191,5 +261,39 @@ mod tests {
         assert_eq!(app.conversations, convos);
         assert_eq!(app.conversations.len(), 3);
         assert!(app.selected.is_none(), "a fresh app has no selection");
+    }
+
+    #[test]
+    fn sender_label_reads_you_for_a_human_message() {
+        let message = Message {
+            sender: Sender::Human,
+            ..Default::default()
+        };
+        assert_eq!(sender_label(&message), "You");
+    }
+
+    #[test]
+    fn sender_label_uses_the_wire_label_for_an_assistant_message() {
+        let message = Message {
+            sender: Sender::Assistant,
+            ..Default::default()
+        };
+        assert_eq!(sender_label(&message), "assistant");
+    }
+
+    #[test]
+    fn sender_label_keeps_an_unknown_sender_label_verbatim() {
+        let message = Message {
+            sender: Sender::Other("opus-4".to_owned()),
+            ..Default::default()
+        };
+        assert_eq!(sender_label(&message), "opus-4");
+    }
+
+    #[test]
+    fn blocks_placeholder_counts_every_content_block() {
+        assert_eq!(blocks_placeholder(0), "0 content block(s) not yet rendered");
+        assert_eq!(blocks_placeholder(1), "1 content block(s) not yet rendered");
+        assert_eq!(blocks_placeholder(5), "5 content block(s) not yet rendered");
     }
 }

@@ -10,14 +10,14 @@ parts* — conversations → messages → content blocks. It starts with Claude'
 **GUI shell exists; message view coming next.** The project has moved past its CLI
 preview into the early GUI:
 
-- ✅ **Steps 0–3** — tolerant `serde` model, `LoadError`, the loader (array *or* single,
+- ✅ **Data layer** — tolerant `serde` model, `LoadError`, the loader (array *or* single,
   array-of-conversations or a lone object, skip-malformed-don't-crash), the synthetic
   fixture, and the `--stats` CLI.
-- ✅ **Steps 4a–4c** — a native **egui/eframe** window: a left **sidebar** listing every
+- ✅ **GUI shell** — a native **egui/eframe** window: a left **sidebar** listing every
   conversation (title + date, click to select) and a central panel that names the
   selected conversation and its message count.
-- ⬜ **Step 5 (next)** — the central panel renders the actual messages + content blocks.
-  Today it shows a *placeholder* ("message detail view arrives in Step 5").
+- ⬜ **Message view (next)** — the central panel renders the actual messages + content blocks.
+  Today it shows a *placeholder* ("not yet rendered").
 
 All 28 unit tests pass; `cargo build`, `cargo clippy … -D warnings`, and
 `cargo fmt --check` are clean.
@@ -106,8 +106,8 @@ toolchain, not the model, is the arbiter of correctness.
 
 ## Roadmap
 
-- ✅ Native GUI: the window + master/detail **sidebar** (Steps 4a–4c).
-- ⬜ **Next (Step 5):** render messages + content blocks in the central panel
+- ✅ Native GUI: the window + list/detail **sidebar**.
+- ⬜ **Next:** render messages + content blocks in the central panel
   (`text`, `thinking`, `voice_note`, `tool_use`, `tool_result`, citations, code fences;
   collapsible thinking/tool blocks).
 - Markdown + syntax-highlighted code, live full-text search.
