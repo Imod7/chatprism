@@ -4,8 +4,8 @@
 //! and on each frame it rebuilds the UI (egui is immediate-mode, so there are
 //! no retained widgets): a left sidebar of selectable conversation rows and a
 //! central panel that lists the selected conversation's messages — each a sender
-//! badge, a timestamp, and its content blocks: prose (`text`, `thinking`,
-//! `voice_note`) rendered, the rest a "not yet rendered" stand-in.
+//! badge, a timestamp, and its content blocks: prose and code fences as text,
+//! tool calls and results as JSON, and any other type by its name and raw JSON.
 
 use eframe::egui;
 use eframe::{App, Frame};
@@ -69,8 +69,8 @@ impl ChatPrismApp {
     }
 
     /// The central panel of the list/detail view. It names the selected conversation,
-    /// then scrolls through its messages — each a sender badge, a timestamp, and its
-    /// content blocks: prose blocks rendered, the rest a "not yet rendered" stand-in.
+    /// then scrolls its messages — each a sender badge, a timestamp, and its content
+    /// blocks as prose, JSON, or a named raw stand-in, so a message's structure survives.
     fn render_central(&self, ctx: &egui::Context) {
         egui::CentralPanel::default().show(ctx, |ui| match self.selected {
             Some(index) if index < self.conversations.len() => {
@@ -112,9 +112,9 @@ impl App for ChatPrismApp {
     }
 }
 
-/// Render one message: a header row with the sender badge and a compact timestamp,
-/// then each content block — its prose rendered, the rest a "not yet rendered"
-/// stand-in — keeping the message's structure visible.
+/// Render one message: a sender badge, a compact timestamp, then each content block
+/// rendered as fully as possible (prose, JSON, a named raw stand-in), so the
+/// message's structure stays visible and nothing is dropped.
 fn render_message(ui: &mut egui::Ui, message: &Message) {
     ui.horizontal(|ui| {
         ui.strong(egui::RichText::new(sender_label(message)));
@@ -133,12 +133,13 @@ fn render_message(ui: &mut egui::Ui, message: &Message) {
     ui.add_space(8.0);
 }
 
-/// Draw one content block: prose blocks (`text`, `thinking`, `voice_note`) as
-/// word-wrapped lines; the rest as a "not yet rendered" stand-in.
+/// Draw one content block: prose and code fences as text, tool calls and
+/// results as their JSON, and any unrecognised type by its own name plus raw
+/// JSON — so a block's structure is shown in full, not dropped or mislabelled.
 fn render_block(ui: &mut egui::Ui, block: &ContentBlock) {
     match block {
         ContentBlock::Text(text) => {
-            ui.label(egui::RichText::new(&text.text));
+            render_text_block(ui, &text.text);
         }
         ContentBlock::Thinking(block) => {
             ui.label(egui::RichText::new("Thinking:").weak());
@@ -160,18 +161,65 @@ fn render_block(ui: &mut egui::Ui, block: &ContentBlock) {
             }
             ui.label(egui::RichText::new(&note.text).weak());
         }
-        // tool_use / tool_result / unknown types: a stand-in until they are drawn.
-        ContentBlock::ToolUse(_) | ContentBlock::ToolResult(_) | ContentBlock::Raw(_) => {
-            ui.label(egui::RichText::new(block_placeholder(block)).weak().small());
+        // A tool call: its name, then its JSON input in monospace.
+        ContentBlock::ToolUse(tool) => {
+            ui.label(egui::RichText::new(format!("{}()", tool.name)).weak());
+            ui.code(egui::RichText::new(dump_json(&tool.input, true)));
+        }
+        // A tool result: an error flag when set, then the JSON payload.
+        ContentBlock::ToolResult(result) => {
+            let is_error = result.is_error.unwrap_or(false);
+            let label = if is_error {
+                "tool result (error)"
+            } else {
+                "tool result"
+            };
+            let rich = egui::RichText::new(label).weak();
+            ui.label(if is_error {
+                rich.color(egui::Color32::RED)
+            } else {
+                rich
+            });
+            for item in &result.content {
+                ui.code(egui::RichText::new(dump_json(item, true)));
+            }
+        }
+        // An unrecognised type: its own `type` name plus the raw JSON, so it is
+        // shown verbatim and never mislabelled "unknown".
+        ContentBlock::Raw(raw) => {
+            let kind = block.raw_type().unwrap_or("unknown");
+            ui.label(egui::RichText::new(format!("{kind} (raw)")).weak());
+            ui.code(egui::RichText::new(dump_json(raw, true)));
         }
     }
 }
 
-/// Stand-in for a block the UI doesn't draw yet. A `Raw` block keeps its
-/// original `type` name so an unrecognised block never shows as a blank.
-fn block_placeholder(block: &ContentBlock) -> String {
-    let kind = block.raw_type().unwrap_or(block.kind());
-    format!("{kind} not yet rendered")
+/// Draw a text block, rendering code inside a triple-backtick fence in monospace
+/// and the surrounding prose in plain text, so code reads as code.
+fn render_text_block(ui: &mut egui::Ui, text: &str) {
+    let mut in_fence = false;
+    for line in text.lines() {
+        // A fence marker flips code mode; skip the marker, render its content.
+        if line.trim_start().starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            ui.code(egui::RichText::new(line));
+        } else {
+            ui.label(egui::RichText::new(line));
+        }
+    }
+}
+
+/// Serialise a JSON value compactly or pretty-printed. A `Value` never fails to
+/// serialise, so the fall-back is unreachable but keeps the signature honest.
+fn dump_json(value: &serde_json::Value, indent: bool) -> String {
+    if indent {
+        serde_json::to_string_pretty(value).unwrap_or_default()
+    } else {
+        serde_json::to_string(value).unwrap_or_default()
+    }
 }
 
 /// Text for a message's sender badge: `"You"` for an own ("human") message,
@@ -218,7 +266,7 @@ fn format_date(rfc3339: &str) -> String {
 mod tests {
     use super::*;
 
-    use crate::model::{ContentBlock, Sender};
+    use crate::model::Sender;
 
     /// A conversation with a name + date and every other field defaulted — the
     /// minimal shape the sidebar and central panel read.
@@ -321,21 +369,16 @@ mod tests {
     }
 
     #[test]
-    fn block_placeholder_names_a_not_yet_block_by_its_kind() {
-        let tool_use = ContentBlock::from_value(serde_json::json!({ "type": "tool_use" }));
-        assert_eq!(block_placeholder(&tool_use), "tool_use not yet rendered");
-    }
-
-    #[test]
-    fn block_placeholder_keeps_an_unknown_block_type() {
-        // A real export type the model doesn't name yet reports its own name, not "unknown".
-        let raw = ContentBlock::from_value(serde_json::json!({ "type": "token_budget" }));
-        assert_eq!(block_placeholder(&raw), "token_budget not yet rendered");
-    }
-
-    #[test]
-    fn block_placeholder_reports_unknown_without_a_type() {
-        let raw = ContentBlock::from_value(serde_json::json!({ "some_field": 1 }));
-        assert_eq!(block_placeholder(&raw), "unknown not yet rendered");
+    fn dump_json_shapes_differ_compact_vs_pretty() {
+        // A `Value` serialises either compactly or pretty; the two must differ.
+        let value = serde_json::json!({ "a": 1, "b": [2, 3] });
+        let compact = dump_json(&value, false);
+        let pretty = dump_json(&value, true);
+        assert_eq!(compact, r#"{"a":1,"b":[2,3]}"#);
+        assert_ne!(compact, pretty, "pretty must differ from compact");
+        assert!(
+            pretty.contains('\n'),
+            "pretty output should span multiple lines"
+        );
     }
 }
