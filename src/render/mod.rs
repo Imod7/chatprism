@@ -8,4 +8,4 @@ pub mod highlight;
 
 // Re-export the main types at the module root so callers write
 // `crate::render::Highlighter` rather than the submodule path.
-pub use highlight::{ColorSpan, Highlighter};
+pub use highlight::Highlighter;

@@ -4,26 +4,31 @@
 //! and on each frame it rebuilds the UI (egui is immediate-mode, so there are
 //! no retained widgets): a left sidebar of selectable conversation rows and a
 //! central panel that lists the selected conversation's messages — each a sender
-//! badge, a timestamp, and its content blocks: prose with code fences as text,
-//! citation footnotes, `thinking`/`tool_use`/`tool_result` as collapsible JSON, and any
+//! badge, a timestamp, and its content blocks: markdown-rendered prose with
+//! syntax-highlighted code fences, citation footnotes, `thinking`/
+//! `tool_use`/`tool_result` as collapsible JSON, and any
 //! other type by its name and raw JSON.
 
 use eframe::egui;
 use eframe::{App, Frame};
 
 use crate::model::{Citation, CitationDetails, ContentBlock, Conversation, Message};
+use crate::render::Highlighter;
 
 /// The egui application state for chatprism.
 ///
 /// The window is rebuilt every frame from this struct: the sidebar is driven by
 /// `conversations` and the central panel by `selected`.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct ChatPrismApp {
     /// Every conversation loaded from the export file, in original order.
     conversations: Vec<Conversation>,
     /// Index into [`ChatPrismApp::conversations`] of the currently selected
     /// conversation, if any. `None` until the user clicks a row.
     selected: Option<usize>,
+    /// A cached [`Highlighter`] built once in [`new`]; shared by `render_markdown`
+    /// so the ~200 KB syntax set is never reloaded in the redraw loop.
+    highlighter: Highlighter,
 }
 
 impl ChatPrismApp {
@@ -32,6 +37,7 @@ impl ChatPrismApp {
         Self {
             conversations,
             selected: None,
+            highlighter: Highlighter::new(),
         }
     }
 
@@ -90,7 +96,7 @@ impl ChatPrismApp {
                         for (message_index, message) in
                             conversation.chat_messages.iter().enumerate()
                         {
-                            render_message(ui, message_index, message);
+                            render_message(ui, message_index, message, &self.highlighter);
                             ui.separator();
                         }
                     });
@@ -118,7 +124,12 @@ impl App for ChatPrismApp {
 /// Render one message: a sender badge, a timestamp, then each block rendered fully
 /// (collapsible tool/reasoning JSON, prose with citation footnotes, a named raw
 /// stand-in). `message_index` gives each block a stable id so its collapse state persists.
-fn render_message(ui: &mut egui::Ui, message_index: usize, message: &Message) {
+fn render_message(
+    ui: &mut egui::Ui,
+    message_index: usize,
+    message: &Message,
+    highlighter: &Highlighter,
+) {
     ui.horizontal(|ui| {
         ui.strong(egui::RichText::new(sender_label(message)));
         ui.separator();
@@ -130,7 +141,7 @@ fn render_message(ui: &mut egui::Ui, message_index: usize, message: &Message) {
     });
 
     for (block_index, block) in message.content.iter().enumerate() {
-        render_block(ui, (message_index, block_index), block);
+        render_block(ui, (message_index, block_index), block, highlighter);
     }
 
     ui.add_space(8.0);
@@ -139,10 +150,15 @@ fn render_message(ui: &mut egui::Ui, message_index: usize, message: &Message) {
 /// Draw one content block: prose as text with citation footnotes; collapsible
 /// JSON for `thinking`/`tool_use`/`tool_result` (each collapsed by default, with a
 /// stable id so its state survives redraws); any other type by its name + raw JSON.
-fn render_block(ui: &mut egui::Ui, key: (usize, usize), block: &ContentBlock) {
+fn render_block(
+    ui: &mut egui::Ui,
+    key: (usize, usize),
+    block: &ContentBlock,
+    highlighter: &Highlighter,
+) {
     match block {
         ContentBlock::Text(text) => {
-            render_text_block(ui, &text.text);
+            render_text_block(ui, highlighter, &text.text);
             render_citations(ui, &text.citations);
         }
         // Collapsed by default; its per-block id keeps the state stable across redraws.
@@ -204,22 +220,13 @@ fn render_block(ui: &mut egui::Ui, key: (usize, usize), block: &ContentBlock) {
     }
 }
 
-/// Draw a text block, rendering code inside a triple-backtick fence in monospace
-/// and the surrounding prose in plain text, so code reads as code.
-fn render_text_block(ui: &mut egui::Ui, text: &str) {
-    let mut in_fence = false;
-    for line in text.lines() {
-        // A fence marker flips code mode; skip the marker, render its content.
-        if line.trim_start().starts_with("```") {
-            in_fence = !in_fence;
-            continue;
-        }
-        if in_fence {
-            ui.code(egui::RichText::new(line));
-        } else {
-            ui.label(egui::RichText::new(line));
-        }
-    }
+/// Draw a text block: markdown-render prose with code fences colour-highlighted
+/// by the [`Highlighter`], one `Label` per top-level block.
+fn render_text_block(ui: &mut egui::Ui, highlighter: &Highlighter, text: &str) {
+    // Clone the context handle (an `Rc` clone, O(1)); `ui.ctx()` would otherwise
+    // hold an overlapping immutable borrow while `&mut ui` is used below.
+    let ctx = ui.ctx().clone();
+    crate::ui::render_markdown(ui, highlighter, &ctx, text);
 }
 
 /// Serialise a JSON value compactly or pretty-printed. A `Value` never fails to

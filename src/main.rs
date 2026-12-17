@@ -13,9 +13,6 @@ mod loader;
 // them. The module-level `allow` covers the rest;
 #[allow(dead_code)]
 mod model;
-// The syntax-highlighting engine is built here; it is consumed by the markdown
-// renderer and `ChatPrismApp` once that wiring lands.
-#[allow(dead_code, unused_imports)]
 mod render;
 mod ui;
 
