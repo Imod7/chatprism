@@ -14,11 +14,12 @@ use eframe::{App, Frame};
 
 use crate::model::{Citation, CitationDetails, ContentBlock, Conversation, Message};
 use crate::render::Highlighter;
+use crate::search::matches_query;
 
 /// The egui application state for chatprism.
 ///
 /// The window is rebuilt every frame from this struct: the sidebar is driven by
-/// `conversations` and the central panel by `selected`.
+/// `conversations` and `search` (a filter), and the central panel by `selected`.
 #[derive(Debug, Clone, Default)]
 pub struct ChatPrismApp {
     /// Every conversation loaded from the export file, in original order.
@@ -26,6 +27,9 @@ pub struct ChatPrismApp {
     /// Index into [`ChatPrismApp::conversations`] of the currently selected
     /// conversation, if any. `None` until the user clicks a row.
     selected: Option<usize>,
+    /// The live search text; the sidebar filters its rows to the matching
+    /// conversations (case-insensitive; empty matches every conversation).
+    search: String,
     /// A cached [`Highlighter`] built once in [`new`]; shared by `render_markdown`
     /// so the ~200 KB syntax set is never reloaded in the redraw loop.
     highlighter: Highlighter,
@@ -37,6 +41,7 @@ impl ChatPrismApp {
         Self {
             conversations,
             selected: None,
+            search: String::new(),
             highlighter: Highlighter::new(),
         }
     }
@@ -50,6 +55,9 @@ impl ChatPrismApp {
             .default_width(320.0)
             .show(ctx, |ui| {
                 ui.heading("Conversations");
+                // Filter the list to the query as the user types; an empty query
+                // keeps every conversation.
+                let _ = ui.add(egui::TextEdit::singleline(&mut self.search).desired_width(280.0));
                 ui.separator();
 
                 if self.conversations.is_empty() {
@@ -61,7 +69,12 @@ impl ChatPrismApp {
                 // scroll beneath the fixed heading rather than overflowing the
                 // sidebar.
                 egui::ScrollArea::vertical().show(ui, |ui| {
+                    let mut any_match = false;
                     for (index, conversation) in self.conversations.iter().enumerate() {
+                        if !matches_query(conversation, &self.search) {
+                            continue;
+                        }
+                        any_match = true;
                         let is_selected = self.selected == Some(index);
                         let title = display_title(conversation);
                         let date = format_date(&conversation.created_at);
@@ -70,6 +83,10 @@ impl ChatPrismApp {
                         if ui.selectable_label(is_selected, row.as_str()).clicked() {
                             self.selected = Some(index);
                         }
+                    }
+
+                    if !any_match {
+                        ui.label("(no matches)");
                     }
                 });
             });
@@ -396,6 +413,15 @@ mod tests {
         assert_eq!(app.conversations, convos);
         assert_eq!(app.conversations.len(), 3);
         assert!(app.selected.is_none(), "a fresh app has no selection");
+    }
+
+    #[test]
+    fn new_app_starts_with_an_empty_search() {
+        let app = ChatPrismApp::new(Vec::new());
+        assert!(
+            app.search.is_empty(),
+            "a fresh app starts with an empty search"
+        );
     }
 
     #[test]
