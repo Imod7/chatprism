@@ -7,8 +7,8 @@ parts* — conversations → messages → content blocks. It starts with Claude'
 
 ## Status
 
-**GUI shell exists; message view coming next.** The project has moved past its CLI
-preview into the early GUI:
+**Full message view, markdown + code highlighting, and live search.** The project has
+moved past its CLI preview into a working browsing GUI:
 
 - ✅ **Data layer** — tolerant `serde` model, `LoadError`, the loader (array *or* single,
   array-of-conversations or a lone object, skip-malformed-don't-crash), the synthetic
@@ -16,10 +16,19 @@ preview into the early GUI:
 - ✅ **GUI shell** — a native **egui/eframe** window: a left **sidebar** listing every
   conversation (title + date, click to select) and a central panel that names the
   selected conversation and its message count.
-- ⬜ **Message view (next)** — the central panel renders the actual messages + content blocks.
-  Today it shows a *placeholder* ("not yet rendered").
+- ✅ **Message view** — the central panel renders the selected conversation's messages:
+  a sender badge + timestamp per message, then each content block — `text` as
+  **markdown** (bold/italic/inline code/headings, no raw `**`/`#`), `thinking` and
+  `tool_use`/`tool_result` as **collapsible JSON** (collapsed by default, expandable on
+  click), `voice_note` transcripts, citation **footnotes**, and any *unrecognised* block
+  shown by its own type + raw JSON (never silently dropped).
+- ✅ **Code highlighting** — fenced code inside `text` blocks is **syntax-highlighted**
+  (a `syntect` `Highlighter` cached once, not rebuilt per frame).
+- ✅ **Live full-text search** — a search box in the sidebar filters the conversation
+  list as you type (case-insensitive; matches a title, an optional summary, or any
+  message/block text, including a block's raw JSON).
 
-All 28 unit tests pass; `cargo build`, `cargo clippy … -D warnings`, and
+All 51 unit tests pass; `cargo build`, `cargo clippy … -D warnings`, and
 `cargo fmt --check` are clean.
 
 The window is **immediate-mode** and reads only the loaded in-memory data — the loader
@@ -43,8 +52,9 @@ cargo run -- --stats /path/to/conversations.json
 
 `--stats` (the CLI mode) prints the conversation count, any skipped (unparseable) entries,
 and a content-block-type histogram, most-common-first; malformed entries are skipped (and
-listed), never fatal. A run *without* `--stats` opens the GUI instead; with `--stats`, the
-fixture output looks like:
+listed), never fatal. A run *without* `--stats` opens the GUI instead, where the sidebar's
+search box filters the conversation list live (typing narrows it; an empty box shows all);
+with `--stats`, the fixture output looks like:
 
 ```text
 chatprism 0.1.0: 2 conversation(s) from testdata/test-conversations.json
@@ -75,11 +85,14 @@ committed `testdata/test-conversations.json` is a small, synthetic fixture.
 
 - **Edition 2024**, `rust-version = "1.85"`.
 - Dependencies: `eframe = "0.32"` (the egui GUI; re-exports `egui` via `eframe::egui`),
-  `serde = { features = ["derive"] }`, `serde_json`.
+  `serde = { features = ["derive"] }`, `serde_json`, `syntect = "5.3.0"` (syntax
+  highlighting), `pulldown-cmark = "0.13"` (the markdown event stream).
 - Strict policy: `unsafe_code = "forbid"`, clippy `pedantic` enabled.
-- Layout: `main.rs` (CLI parse + GUI/`--stats` dispatch), `model.rs` (tolerant parser),
-  `loader.rs` (read + parse, skip-malformed), `error.rs` (the one `LoadError`), and
-  `ui/` (the `ChatPrismApp` egui shell).
+- Layout: `main.rs` (CLI parse + GUI/`--stats` dispatch), `model.rs` (tolerant parser + the
+  `search_text` flattener), `loader.rs` (read + parse, skip-malformed), `error.rs` (the one
+  `LoadError`), `search.rs` (`matches_query`, the live-filter predicate), `render/` (the
+  cached `syntect` `Highlighter`), and `ui/` (the `ChatPrismApp` egui shell + the
+  `pulldown-cmark`-backed `markdown` renderer).
 
 ```bash
 cargo build
@@ -107,13 +120,14 @@ toolchain, not the model, is the arbiter of correctness.
 ## Roadmap
 
 - ✅ Native GUI: the window + list/detail **sidebar**.
-- ⬜ **Next:** render messages + content blocks in the central panel
-  (`text`, `thinking`, `voice_note`, `tool_use`, `tool_result`, citations, code fences;
-  collapsible thinking/tool blocks).
-- Markdown + syntax-highlighted code, live full-text search.
-- Polish: star filter, sort, dark theme, keyboard shortcuts.
+- ✅ Message view: render messages + content blocks in the central panel (`text`,
+  `thinking`, `voice_note`, `tool_use`, `tool_result`, citations, code fences;
+  collapsible thinking/tool blocks, citation footnotes).
+- ✅ Markdown + syntax-highlighted code, and live full-text search.
 - Other providers (ChatGPT, …) via small loader adapters.
 
 ## Demo
 
-![Demo](docs/gui-demo.gif "Full-screen GUI walkthrough")
+<div align="left">
+  <img src="docs/gui-demo.gif" alt="Full-screen GUI walkthrough" width="480" />
+</div>
