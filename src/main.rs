@@ -14,6 +14,10 @@ mod loader;
 #[allow(dead_code)]
 mod model;
 mod render;
+// `matches_query` is not wired into the GUI yet, so the `#[allow(dead_code)]`
+// holds until the sidebar filters on it.
+#[allow(dead_code)]
+mod search;
 mod ui;
 
 use std::collections::BTreeMap;

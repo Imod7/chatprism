@@ -10,6 +10,8 @@
 //! Consumed by the loader and the `--stats` preview; a few fields are parsed but unread,
 //! so `main.rs` allows `dead_code` on this module for now.
 
+use std::borrow::Cow;
+
 use serde::Deserialize;
 
 // ---------------------------------------------------------------------------
@@ -214,6 +216,57 @@ impl ContentBlock {
         match self {
             ContentBlock::Raw(value) => value.get("type").and_then(serde_json::Value::as_str),
             _ => None,
+        }
+    }
+
+    /// A plain-text view of this block for full-text search.
+    ///
+    /// `Text` borrows its text; every other variant — including a `Raw` one —
+    /// flattens to its readable content, so no unknown block is skipped.
+    pub fn search_text(&self) -> Cow<'_, str> {
+        match self {
+            ContentBlock::Text(block) => Cow::Borrowed(&block.text),
+            ContentBlock::Thinking(block) => {
+                let mut text = block.thinking.clone().unwrap_or_default();
+                for summary in &block.summaries {
+                    if !text.is_empty() {
+                        text.push(' ');
+                    }
+                    text.push_str(&summary.summary);
+                }
+                Cow::Owned(text)
+            }
+            ContentBlock::ToolUse(block) => {
+                let json = serde_json::to_string(&block.input).unwrap_or_default();
+                Cow::Owned(format!("{} {}", block.name, json))
+            }
+            ContentBlock::ToolResult(block) => {
+                let mut text = String::new();
+                if let Some(name) = &block.name {
+                    text.push_str(name);
+                    text.push(' ');
+                }
+                if let Some(message) = &block.message {
+                    text.push_str(message);
+                    text.push(' ');
+                }
+                for item in &block.content {
+                    text.push_str(&serde_json::to_string(item).unwrap_or_default());
+                    text.push(' ');
+                }
+                Cow::Owned(text)
+            }
+            ContentBlock::VoiceNote(block) => {
+                let mut text = block.title.clone().unwrap_or_default();
+                if !text.is_empty() {
+                    text.push(' ');
+                }
+                text.push_str(&block.text);
+                Cow::Owned(text)
+            }
+            ContentBlock::Raw(value) => {
+                Cow::Owned(serde_json::to_string(value).unwrap_or_default())
+            }
         }
     }
 }
